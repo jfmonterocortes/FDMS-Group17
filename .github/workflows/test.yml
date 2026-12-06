@@ -1,0 +1,23 @@
+# Runs the MSTest suite (FDMS.Tests) on every pull request and on pushes to main and develop.
+# The repository tests need a database and are reported as Inconclusive here (no FDMS_TEST_CONNECTION).
+name: dotnet test
+
+on:
+  pull_request:
+  push:
+    branches: [main, develop]
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Test
+        if: hashFiles('FDMS.sln') != ''
+        run: dotnet test FDMS.sln --configuration Release
+      - name: No solution yet
+        if: hashFiles('FDMS.sln') == ''
+        run: echo "FDMS.sln is not in the repository yet; nothing to test."

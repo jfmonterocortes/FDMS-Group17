@@ -1,0 +1,54 @@
+name: Bug (failed test)
+description: A test step failed. One issue per failure; its number goes in the Final Report.
+title: "[TEST-ID] short description"
+labels: ["bug"]
+body:
+  - type: input
+    id: test_id
+    attributes:
+      label: Test ID
+      description: The scenario from the Test Procedures, e.g. GT-04 or DB-03 (step 2)
+    validations:
+      required: true
+  - type: input
+    id: tester
+    attributes:
+      label: Tester and date
+      placeholder: "Halvin, 2026-12-10"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Test data used and the steps from the procedure
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: What happened, with screenshots or verify_counts.sql output if useful
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      description: Also add the matching high / medium / low label and the sub-system label (ats, gt, db, gui)
+      options:
+        - high
+        - medium
+        - low
+    validations:
+      required: true
+  - type: textarea
+    id: fix
+    attributes:
+      label: Probable cause and possible fix
