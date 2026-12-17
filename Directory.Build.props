@@ -1,0 +1,19 @@
+<!--
+  FILE          : Directory.Build.props
+  PROJECT       : SENG3020 - FDMS Term Project (Milestone 2)
+  PROGRAMMER    : Juan Felipe Montero Cortes, Kevin Napoles Paneque, Halvin Silva Mayes
+  FIRST VERSION : 2026-12-05
+  DESCRIPTION   :
+    Build settings shared by every project in the solution. Warnings are treated
+    as errors, as required by SET Coding Standard PS-6.
+-->
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Company>Group 17</Company>
+    <Product>Flight Data Management System</Product>
+  </PropertyGroup>
+</Project>
