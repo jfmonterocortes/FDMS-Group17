@@ -26,18 +26,25 @@ namespace FDMS.GroundTerminal.Data
      * NAME    : StorageQueue
      * PURPOSE : Writes to the database on a background thread in the order that packets are
      *           received. This means that even if the database is unavailable (DB-03) or
-     *           too slow no packets will be dropped from being displayed live. Any failed
-     *           write is reported via StorageFailed and written to the failed_inserts.log
-     *           file adjacent to the Ground Terminal .exe. The queue will continue to write
-     *           packets and the first successful write will trigger a StorageRestored
-     *           event.
+     *           too slow no packets will be dropped from being displayed live. A failed
+     *           write is reported via StorageFailed and tried again after a short wait, so
+     *           a write that fails when the connection drops is stored once the database
+     *           is back (issue #2). Only a write that fails every attempt is written to the
+     *           failed_inserts.log file adjacent to the Ground Terminal .exe. The first
+     *           successful write after a failure will trigger a StorageRestored event.
      */
     public sealed class StorageQueue : IDisposable
     {
+        public const int kDefaultMaxAttempts = 5;
+        public const int kDefaultRetryDelayMilliseconds = 5000;
+
         private readonly BlockingCollection<StorageJob> jobs = new BlockingCollection<StorageJob>();
         private readonly Task worker;
         private readonly string failureLogPath;
+        private readonly int maxAttempts;
+        private readonly TimeSpan retryDelay;
         private bool isFailing = false;
+        private volatile bool isClosing = false;
 
         public event Action<StorageKind>? Stored;
 
@@ -47,18 +54,41 @@ namespace FDMS.GroundTerminal.Data
 
         //
         // FUNCTION    : StorageQueue
-        // DESCRIPTION : Creates the queue and starts the background writer.
+        // DESCRIPTION : Creates the queue with the default number of attempts and wait
+        //               between attempts, and starts the background writer.
         // PARAMETERS  : string failureLogPath : file that receives one line per failed insert
         // RETURNS     : none
         //
         public StorageQueue(string failureLogPath)
+            : this(failureLogPath, kDefaultMaxAttempts, TimeSpan.FromMilliseconds(kDefaultRetryDelayMilliseconds))
+        {
+        }
+
+        //
+        // FUNCTION    : StorageQueue
+        // DESCRIPTION : Creates the queue and starts the background writer. The unit tests
+        //               use this constructor with a short wait between attempts.
+        // PARAMETERS  : string failureLogPath : file that receives one line per failed insert
+        //               int maxAttempts       : how many times a write is tried before it
+        //                                       is logged as failed
+        //               TimeSpan retryDelay   : wait between two attempts of the same write
+        // RETURNS     : none
+        //
+        public StorageQueue(string failureLogPath, int maxAttempts, TimeSpan retryDelay)
         {
             if (failureLogPath == null)
             {
                 throw new ArgumentNullException(nameof(failureLogPath));
             }
 
+            if (maxAttempts < 1)
+            {
+                throw new ArgumentOutOfRangeException(nameof(maxAttempts));
+            }
+
             this.failureLogPath = failureLogPath;
+            this.maxAttempts = maxAttempts;
+            this.retryDelay = retryDelay;
             worker = Task.Factory.StartNew(
                 ProcessJobs,
                 CancellationToken.None,
@@ -94,6 +124,7 @@ namespace FDMS.GroundTerminal.Data
         {
             const int kShutdownWaitMilliseconds = 5000;
 
+            isClosing = true;
             jobs.CompleteAdding();
             worker.Wait(kShutdownWaitMilliseconds);
             jobs.Dispose();
@@ -101,7 +132,8 @@ namespace FDMS.GroundTerminal.Data
 
         //
         // FUNCTION    : ProcessJobs
-        // DESCRIPTION : Background loop. Performs each write and reports its result.
+        // DESCRIPTION : Background loop. Performs each write, in the order received, and
+        //               reports its result.
         // PARAMETERS  : none
         // RETURNS     : none
         //
@@ -109,34 +141,77 @@ namespace FDMS.GroundTerminal.Data
         {
             foreach (StorageJob job in jobs.GetConsumingEnumerable())
             {
+                WriteWithRetry(job);
+            }
+        }
+
+        //
+        // FUNCTION    : WriteWithRetry
+        // DESCRIPTION : Tries one write up to maxAttempts times, waiting retryDelay between
+        //               attempts. Every failed attempt is reported. The write is only
+        //               logged to failed_inserts.log when the last attempt also fails, or
+        //               when the Ground Terminal is closing and cannot wait any longer.
+        // PARAMETERS  : StorageJob job : the write to perform
+        // RETURNS     : none
+        //
+        private void WriteWithRetry(StorageJob job)
+        {
+            int attempt = 1;
+            bool isDone = false;
+
+            while (!isDone)
+            {
                 try
                 {
                     job.Write();
-
-                    if (isFailing)
-                    {
-                        isFailing = false;
-                        if (StorageRestored != null)
-                        {
-                            StorageRestored.Invoke();
-                        }
-                    }
-
-                    if (Stored != null)
-                    {
-                        Stored.Invoke(job.Kind);
-                    }
+                    ReportStored(job);
+                    isDone = true;
                 }
                 catch (Exception ex)
                 {
-                    // any database error is logged and reported; the receiver keeps running
+                    // any database error is reported; the receiver keeps running
                     isFailing = true;
-                    LogFailure(job, ex.Message);
                     if (StorageFailed != null)
                     {
                         StorageFailed.Invoke(ex.Message);
                     }
+
+                    bool isLastAttempt = attempt >= maxAttempts;
+                    if (isLastAttempt || isClosing)
+                    {
+                        LogFailure(job, ex.Message);
+                        isDone = true;
+                    }
+                    else
+                    {
+                        attempt = attempt + 1;
+                        Thread.Sleep(retryDelay);
+                    }
                 }
+            }
+        }
+
+        //
+        // FUNCTION    : ReportStored
+        // DESCRIPTION : Raises StorageRestored if the previous write had failed, then
+        //               raises Stored for the job that was just written.
+        // PARAMETERS  : StorageJob job : the job that was written
+        // RETURNS     : none
+        //
+        private void ReportStored(StorageJob job)
+        {
+            if (isFailing)
+            {
+                isFailing = false;
+                if (StorageRestored != null)
+                {
+                    StorageRestored.Invoke();
+                }
+            }
+
+            if (Stored != null)
+            {
+                Stored.Invoke(job.Kind);
             }
         }
 
